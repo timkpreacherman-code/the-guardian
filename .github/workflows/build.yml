@@ -58,17 +58,50 @@ jobs:
           "VERSION=$version" >> $env:GITHUB_ENV
       - name: The game starts, stays open, and closes by its Exit line and by Alt+F4
         run: |
-          $keys = New-Object -ComObject WScript.Shell
-          foreach ($way in '{END}{ENTER}', '%{F4}') {
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Desk {
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
+            [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+            public static void Press(byte key, uint extended) {
+              keybd_event(key, 0, extended, UIntPtr.Zero);
+              System.Threading.Thread.Sleep(60);
+              keybd_event(key, 0, extended | 2, UIntPtr.Zero);
+              System.Threading.Thread.Sleep(300);
+            }
+          }
+          '@
+          foreach ($way in 'Exit line', 'Alt+F4') {
             $game = Start-Process dist/the-guardian.exe -PassThru
             $null = $game.Handle
-            Start-Sleep 10
+            Start-Sleep 12
+            $game.Refresh()
             if ($game.HasExited) { throw "The game closed by itself with code $($game.ExitCode)" }
-            if (-not $keys.AppActivate($game.Id)) { throw "The game's window could not be found" }
-            Start-Sleep 1
-            $keys.SendKeys($way)
+            $window = $game.MainWindowHandle
+            "Window $window, titled '$($game.MainWindowTitle)', answering: $($game.Responding)"
+            for ($try = 0; $try -lt 10 -and [Desk]::GetForegroundWindow() -ne $window; $try++) {
+              # Windows lets a program change the front window just after a key is pressed.
+              [Desk]::Press(0x12, 0)
+              $null = [Desk]::ShowWindow($window, 6)
+              $null = [Desk]::ShowWindow($window, 9)
+              $null = [Desk]::SetForegroundWindow($window)
+              Start-Sleep 1
+            }
+            if ([Desk]::GetForegroundWindow() -ne $window) { throw "The game's window could not be brought to the front" }
+            if ($way -eq 'Exit line') {
+              [Desk]::Press(0x23, 1)
+              [Desk]::Press(0x0D, 0)
+            } else {
+              [Desk]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+              [Desk]::Press(0x73, 0)
+              [Desk]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
+            }
+            $clock = [Diagnostics.Stopwatch]::StartNew()
             if (-not $game.WaitForExit(8000)) { Stop-Process -Id $game.Id; throw "The game did not close with $way" }
-            "Closed with $way, code $($game.ExitCode)"
+            "Closed with $way in $($clock.ElapsedMilliseconds) milliseconds, code $($game.ExitCode)"
             if ($game.ExitCode -ne 0) { throw "Closing with $way was not clean" }
           }
       - uses: actions/upload-artifact@v4
