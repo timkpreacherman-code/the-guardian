@@ -81,6 +81,7 @@ jobs:
             $game.Refresh()
             if ($game.HasExited) { throw "The game closed by itself with code $($game.ExitCode)" }
             $window = $game.MainWindowHandle
+            Get-Content "$env:APPDATA/The Guardian/last start.txt" -ErrorAction SilentlyContinue
             "Window $window, titled '$($game.MainWindowTitle)', answering: $($game.Responding)"
             for ($try = 0; $try -lt 10 -and [Desk]::GetForegroundWindow() -ne $window; $try++) {
               # Windows lets a program change the front window just after a key is pressed.
