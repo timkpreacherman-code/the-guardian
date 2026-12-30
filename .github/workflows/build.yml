@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
 
+# A newer upload replaces a build still running.
+concurrency:
+  group: build
+  cancel-in-progress: true
+
 permissions:
   contents: write
 
@@ -58,4 +63,4 @@ jobs:
         run: |
           gh release view "v$env:VERSION" --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) { "Version $env:VERSION is already out"; exit 0 }
-          gh release create "v$env:VERSION" dist/the-guardian.exe dist/latest.txt --repo $env:GITHUB_REPOSITORY --title "The Guardian $env:VERSION" --notes-file NOTES.txt
+          gh release create "v$env:VERSION" dist/the-guardian.exe dist/latest.txt dist/guardian-setup.exe --repo $env:GITHUB_REPOSITORY --title "The Guardian $env:VERSION" --notes-file NOTES.txt
