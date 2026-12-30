@@ -1,0 +1,61 @@
+name: Build The Guardian for Windows
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: src/guardian
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack the source
+        working-directory: .
+        run: Expand-Archive -Path guardian-public-source.zip -DestinationPath src
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Keep the built parts between builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src/guardian -> target
+      - name: Checker
+        run: cargo clippy --release --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --release --workspace
+      - name: Build the game and the installer
+        run: cargo build --release -p the-guardian -p guardian-setup
+      - name: Collect the files
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/the-guardian.exe, target/release/guardian-setup.exe dist
+          $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages.Where({ $_.name -eq 'the-guardian' }).version
+          $hash = (Get-FileHash dist/the-guardian.exe -Algorithm SHA256).Hash
+          $notes = (Get-Content NOTES.txt -Raw).Trim()
+          "version $version`nsha256 $hash`nnotes $notes`n" | Set-Content dist/latest.txt -NoNewline
+          "VERSION=$version" >> $env:GITHUB_ENV
+      - name: The game starts and stays open
+        run: |
+          $game = Start-Process dist/the-guardian.exe -PassThru
+          Start-Sleep 10
+          if ($game.HasExited) { throw "The game closed by itself with code $($game.ExitCode)" }
+          Stop-Process -Id $game.Id
+      - uses: actions/upload-artifact@v4
+        with:
+          name: The-Guardian
+          path: src/guardian/dist/*
+      - name: Publish the update, when the version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "v$env:VERSION" --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { "Version $env:VERSION is already out"; exit 0 }
+          gh release create "v$env:VERSION" dist/the-guardian.exe dist/latest.txt --repo $env:GITHUB_REPOSITORY --title "The Guardian $env:VERSION" --notes-file NOTES.txt
