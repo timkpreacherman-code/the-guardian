@@ -36,23 +36,41 @@ jobs:
         run: cargo clippy --release --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --release --workspace
-      - name: Build the game and the installer
-        run: cargo build --release -p the-guardian -p guardian-setup
+      - name: Build the game
+        run: cargo build --release -p the-guardian
+      - name: Build the installer, needing nothing but Windows
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release -p guardian-setup --target-dir target-setup
       - name: Collect the files
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target/release/the-guardian.exe, target/release/guardian-setup.exe dist
+          Copy-Item target/release/the-guardian.exe, target-setup/release/guardian-setup.exe dist
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -property installationPath
+          $crt = Get-ChildItem "$vs/VC/Redist/MSVC/*/x64/Microsoft.VC*.CRT" -Directory | Sort-Object FullName | Select-Object -Last 1
+          foreach ($file in 'msvcp140.dll', 'msvcp140_atomic_wait.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$($crt.FullName)/$file" dist
+          }
           $version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages.Where({ $_.name -eq 'the-guardian' }).version
           $hash = (Get-FileHash dist/the-guardian.exe -Algorithm SHA256).Hash
           $notes = (Get-Content NOTES.txt -Raw).Trim()
           "version $version`nsha256 $hash`nnotes $notes`n" | Set-Content dist/latest.txt -NoNewline
           "VERSION=$version" >> $env:GITHUB_ENV
-      - name: The game starts and stays open
+      - name: The game starts, stays open, and closes by its Exit line and by Alt+F4
         run: |
-          $game = Start-Process dist/the-guardian.exe -PassThru
-          Start-Sleep 10
-          if ($game.HasExited) { throw "The game closed by itself with code $($game.ExitCode)" }
-          Stop-Process -Id $game.Id
+          $keys = New-Object -ComObject WScript.Shell
+          foreach ($way in '{END}{ENTER}', '%{F4}') {
+            $game = Start-Process dist/the-guardian.exe -PassThru
+            $null = $game.Handle
+            Start-Sleep 10
+            if ($game.HasExited) { throw "The game closed by itself with code $($game.ExitCode)" }
+            if (-not $keys.AppActivate($game.Id)) { throw "The game's window could not be found" }
+            Start-Sleep 1
+            $keys.SendKeys($way)
+            if (-not $game.WaitForExit(8000)) { Stop-Process -Id $game.Id; throw "The game did not close with $way" }
+            "Closed with $way, code $($game.ExitCode)"
+            if ($game.ExitCode -ne 0) { throw "Closing with $way was not clean" }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: The-Guardian
@@ -63,4 +81,4 @@ jobs:
         run: |
           gh release view "v$env:VERSION" --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) { "Version $env:VERSION is already out"; exit 0 }
-          gh release create "v$env:VERSION" dist/the-guardian.exe dist/latest.txt dist/guardian-setup.exe --repo $env:GITHUB_REPOSITORY --title "The Guardian $env:VERSION" --notes-file NOTES.txt
+          gh release create "v$env:VERSION" dist/the-guardian.exe dist/latest.txt dist/guardian-setup.exe (Get-ChildItem dist/*.dll).FullName --repo $env:GITHUB_REPOSITORY --title "The Guardian $env:VERSION" --notes-file NOTES.txt
