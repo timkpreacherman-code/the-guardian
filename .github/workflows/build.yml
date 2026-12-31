@@ -93,7 +93,10 @@ jobs:
             }
             if ([Desk]::GetForegroundWindow() -ne $window) { throw "The game's window could not be brought to the front" }
             if ($way -eq 'Exit line') {
+              # Down to the last line. Left and Right must stay on it, or Enter chooses something else.
               [Desk]::Press(0x23, 1)
+              [Desk]::Press(0x25, 1)
+              [Desk]::Press(0x25, 1)
               [Desk]::Press(0x0D, 0)
             } else {
               [Desk]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
